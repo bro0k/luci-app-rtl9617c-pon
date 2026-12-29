@@ -4,6 +4,14 @@
 'require rpc';
 'require poll';
 'require uci';
+'require ui';
+
+var callTrial = rpc.declare({
+	object: 'luci.rtl9617c-system', method: 'trial', params: ['khz'], reject: true
+});
+var callRestore = rpc.declare({
+	object: 'luci.rtl9617c-system', method: 'restore', reject: true
+});
 
 var callStatus = rpc.declare({
 	object: 'luci.rtl9617c-system',
@@ -101,6 +109,15 @@ var CPU_CSS = [
 	'.rtlcpu .rc-meter>span{display:block;height:100%;width:0%;border-radius:99px;background:var(--rc-good);transition:width .35s ease,background .35s ease}',
 	'.rtlcpu .rc-meter.is-warn>span{background:var(--rc-warn)}',
 	'.rtlcpu .rc-meter.is-danger>span{background:var(--rc-danger)}',
+	'.rtlcpu .rc-form .cbi-section{padding-bottom:16px}',
+	'.rtlcpu .rc-trial{box-sizing:border-box;display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;max-width:720px;margin-top:12px;padding:14px 16px;border:1px solid var(--rc-border);border-radius:var(--rc-radius);background:var(--rc-inset);text-align:left;white-space:normal}',
+	'.rtlcpu .rc-trial [hidden],.rtlcpu .rc-trial[hidden]{display:none!important}',
+	'.rtlcpu .rc-trial-copy{flex:1 1 250px;min-width:0}',
+	'.rtlcpu .rc-trial-title{font-weight:600;font-size:14px;color:var(--rc-text);font-variant-numeric:tabular-nums;line-height:1.5}',
+	'.rtlcpu .rc-trial .rc-note{margin:4px 0 0}',
+	'.rtlcpu .rc-trial .rc-controls{gap:8px}',
+	'.rtlcpu .rc-trial .cbi-button{margin:0;min-height:36px;padding:7px 14px}',
+	'@media(max-width:720px){.rtlcpu .rc-trial{padding:12px;gap:10px}.rtlcpu .rc-trial .rc-controls{flex-basis:100%}}',
 	'.rtlcpu .rc-form .cbi-section{border-radius:var(--rc-radius)}',
 	'html[data-argon-mode] .rtlcpu .rc-form .cbi-section{border:1px solid var(--rc-border);box-shadow:var(--rc-shadow)}',
 	'@media (max-width:720px){.rtlcpu .rc-header{gap:10px;margin:4px 0 14px}html[data-argon-mode] .rtlcpu .rc-header{margin:0 0 14px;padding:14px 16px}.rtlcpu .rc-header h2,.rtlcpu .rc-header h2.vt-repeat{font-size:var(--v-fs-xl,20px)}.rtlcpu .rc-controls{width:100%;justify-content:space-between;gap:8px}.rtlcpu .rc-controls .rc-updated{width:100%}.rtlcpu .rc-controls .cbi-button{flex:1 1 110px;min-height:var(--v-ctl-h,36px)}.rtlcpu .rc-grid{gap:12px;margin-bottom:14px}.rtlcpu .rc-card{padding:14px;border-radius:var(--v-r-lg,10px);margin-bottom:14px}.rtlcpu .rc-card-head h3{font-size:14px;flex-basis:100%}.rtlcpu .rc-badge{white-space:normal}.rtlcpu .rc-kpi{font-size:19px}.rtlcpu .rc-freq-val{font-size:23px}html[data-argon-mode] .rtlcpu .rc-form .cbi-value{display:flex;flex-direction:column;align-items:stretch;padding:10px 0}html[data-argon-mode] .rtlcpu .rc-form .cbi-value-title{float:none!important;width:auto!important;max-width:100%!important;text-align:left!important;padding:0 0 6px!important}html[data-argon-mode] .rtlcpu .rc-form .cbi-value-field{margin-left:0!important;width:100%!important}html[data-argon-mode] .rtlcpu .rc-form .cbi-value-field select,html[data-argon-mode] .rtlcpu .rc-form .cbi-value-field input:not([type="checkbox"]):not([type="radio"]):not(.cbi-button){width:100%!important;max-width:100%!important}}',
@@ -223,6 +240,8 @@ return view.extend({
 		function update(next) {
 			var nc = (next && next.cpu) || {};
 			var gov = nc.governor || '';
+			if (syncTrial)
+				syncTrial(nc);
 			var isDyn = DYNAMIC_GOVS.indexOf(gov) >= 0;
 			var now = new Date();
 			updatedEl.textContent = _('Updated %s · 2s refresh').format(now.toTimeString().slice(0, 8));
@@ -339,6 +358,11 @@ return view.extend({
 				stateKpi.textContent = _('Error code %s').format(nc.transition_error);
 				stateNote.textContent = _('Clock controller reported a frequency transition failure; check the system log.');
 				heroCard.setAttribute('data-tone', 'danger');
+			} else if (gov === 'userspace' && Number(nc.current_khz) > recommendedKhz &&
+				(cfgGov !== gov || Number(cfgFreq) !== Number(nc.current_khz))) {
+				setBadge(stateBadge, _('Temporary setting'), 'warn');
+				stateKpi.textContent = frequency(nc.current_khz);
+				stateNote.textContent = _('Startup settings are unchanged. Restore them manually or reboot.');
 			} else if (gov !== cfgGov) {
 				setBadge(stateBadge, _('Pending Apply'), 'warn');
 				stateKpi.textContent = _('Differs from saved config');
@@ -427,6 +451,7 @@ return view.extend({
 			? String(availKhz[0]) : String(recommendedKhz);
 
 		var o = s.option(form.ListValue, 'governor', _('Governor'));
+		var governorOption = o;
 		o.default = 'userspace';
 		o.rmempty = false;
 		var preferredOrder = ['userspace', 'schedutil', 'ondemand', 'conservative', 'powersave', 'performance'];
@@ -440,6 +465,7 @@ return view.extend({
 		});
 
 		o = s.option(form.ListValue, 'frequency', _('Target Fixed Frequency'));
+		var fixedOption = o;
 		o.depends('governor', 'userspace');
 		o.default = defaultFixedOpp;
 		o.rmempty = false;
@@ -472,6 +498,86 @@ return view.extend({
 			this.handleSaveApply = this.handleSave = this.handleReset = null;
 		}
 
+		var trialPanel = null, syncTrial;
+		if (!m.readonly) {
+			var chosen = function() {
+				return s.formvalue('cpu', 'governor') === 'userspace'
+					? Number(s.formvalue('cpu', 'frequency')) : 0;
+			};
+			var save = this.handleSave.bind(this);
+			this.handleSave = function(ev) {
+				var gov = s.formvalue('cpu', 'governor');
+				var limit = gov === 'performance' ? maxOppKhz :
+					DYNAMIC_GOVS.indexOf(gov) >= 0 ? Number(s.formvalue('cpu', 'max_freq')) || maxOppKhz : 0;
+				if (limit > recommendedKhz) {
+					var warning = gov === 'performance'
+						? _('Performance mode immediately selects %s, above the recommended frequency. An unstable frequency can prevent booting. Save anyway?')
+						: _('Dynamic scaling may reach %s under load, above the recommended frequency. An unstable frequency can cause a crash. Save anyway?');
+					if (!window.confirm(warning.format(frequency(limit))))
+						return Promise.reject(new Error(_('Save cancelled. Startup settings are unchanged.')));
+				}
+				var khz = chosen();
+				if (!(khz > recommendedKhz))
+					return save(ev);
+				return callStatus().then(function(live) {
+					var c = live.cpu || {};
+					if (chosen() !== khz || c.governor !== 'userspace' || Number(c.current_khz) !== khz)
+						throw new Error(_('Try the selected frequency before saving it.'));
+					if (!window.confirm(_('Save %s as the startup frequency? An unstable setting can prevent booting.').format(frequency(khz))))
+						throw new Error(_('Save cancelled. Startup settings are unchanged.'));
+					return save(ev);
+				});
+			};
+			var trialBtn = E('button', { type: 'button', class: 'btn cbi-button cbi-button-action' }, [_('Temporary setting')]);
+			var restoreBtn = E('button', { type: 'button', class: 'btn cbi-button' }, [_('Restore startup settings')]);
+			function runTrial(restore) {
+				var khz = chosen();
+				if (!restore && !(khz > recommendedKhz))
+					return ui.addNotification(null, E('p', _('Select a fixed frequency above %s.').format(frequency(recommendedKhz))), 'warning');
+				trialBtn.disabled = restoreBtn.disabled = true;
+				return (restore ? callRestore() : callTrial(khz)).then(function(res) {
+					if (!res.ok)
+						throw new Error(_('Frequency change failed. Check the current frequency and system log.'));
+					if (restore)
+						return window.location.reload();
+					return refresh();
+				}).catch(function(err) {
+					ui.addNotification(null, E('p', err.message), 'error');
+				}).finally(function() {
+					trialBtn.disabled = restoreBtn.disabled = false;
+				});
+			}
+			trialBtn.onclick = function() { return runTrial(false); };
+			restoreBtn.onclick = function() { return runTrial(true); };
+			var title = E('div', { class: 'rc-trial-title' });
+			var note = E('div', { class: 'rc-note' });
+			trialPanel = E('div', { class: 'rc-trial', hidden: true }, [
+				E('div', { class: 'rc-trial-copy', 'aria-live': 'polite' }, [title, note]),
+				E('div', { class: 'rc-controls' }, [trialBtn, restoreBtn])
+			]);
+			var liveCpu = cpu;
+			syncTrial = function(next) {
+				if (next) liveCpu = next;
+				var target = chosen();
+				var current = liveCpu.governor === 'userspace' ? Number(liveCpu.current_khz) : 0;
+				var saved = uci.get('system', 'cpu', 'governor') === 'userspace'
+					? Number(uci.get('system', 'cpu', 'frequency')) : 0;
+				var active = current > recommendedKhz && current !== saved;
+				var ready = target > recommendedKhz && target !== current;
+				trialPanel.hidden = !active && !ready;
+				trialBtn.hidden = !ready;
+				restoreBtn.hidden = !active;
+				if (trialPanel.hidden) return;
+				var heading = active ? _('Testing %s').format(frequency(current)) : _('Try %s').format(frequency(target));
+				var hint = target !== current ? _('A trial does not change startup settings.') : _('Once stable, use Save & Apply to set the startup frequency.');
+				if (active && saved) heading += _(' · Startup %s').format(frequency(saved));
+				if (title.textContent !== heading) title.textContent = heading;
+				if (note.textContent !== hint) note.textContent = hint;
+				trialBtn.textContent = _('Try now at %s').format(frequency(target));
+			};
+			governorOption.onchange = fixedOption.onchange = function() { syncTrial(); };
+		}
+
 		var guideCard = makeCard(_('What Is This? (CPU Governor & Selection Guide)'),
 			E('span', { class: 'rc-badge' }, [_('Guide')]),
 			[E('ul', { class: 'rc-note', style: 'margin:0;padding-left:18px;line-height:1.8' }, [
@@ -487,6 +593,7 @@ return view.extend({
 			: _('%s · PROCESSOR FREQUENCY & THERMAL · %s SHARED CLOCK').format(socName, cpuArch.toUpperCase());
 
 		return m.render().then(function(formNode) {
+			if (syncTrial) syncTrial();
 			return E('div', { class: 'rtlcpu' }, [
 				E('div', { class: 'rc-header' }, [
 					E('div', {}, [
@@ -500,7 +607,7 @@ return view.extend({
 				guideCard,
 				heroCard,
 				E('div', { class: 'rc-grid' }, [tempCard, govCard, stateCard]),
-				E('div', { class: 'rc-form' }, [formNode])
+				E('div', { class: 'rc-form' }, trialPanel ? [formNode, trialPanel] : [formNode])
 			]);
 		});
 	}

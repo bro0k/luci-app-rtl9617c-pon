@@ -1359,3 +1359,51 @@ msgid "Authentication Failed: %s"
 msgstr ""
 msgid "Last Auth Failed: %s"
 msgstr ""
+
+msgid "Temporary setting"
+msgstr ""
+
+msgid "Startup settings are unchanged. Restore them manually or reboot."
+msgstr ""
+
+msgid "Try the selected frequency before saving it."
+msgstr ""
+
+msgid "Save %s as the startup frequency? An unstable setting can prevent booting."
+msgstr ""
+
+msgid "Save cancelled. Startup settings are unchanged."
+msgstr ""
+
+msgid "Restore startup settings"
+msgstr ""
+
+msgid "Select a fixed frequency above %s."
+msgstr ""
+
+msgid "Frequency change failed. Check the current frequency and system log."
+msgstr ""
+
+msgid "Testing %s"
+msgstr ""
+
+msgid "Try %s"
+msgstr ""
+
+msgid "A trial does not change startup settings."
+msgstr ""
+
+msgid "Once stable, use Save & Apply to set the startup frequency."
+msgstr ""
+
+msgid " · Startup %s"
+msgstr ""
+
+msgid "Try now at %s"
+msgstr ""
+
+msgid "Performance mode immediately selects %s, above the recommended frequency. An unstable frequency can prevent booting. Save anyway?"
+msgstr ""
+
+msgid "Dynamic scaling may reach %s under load, above the recommended frequency. An unstable frequency can cause a crash. Save anyway?"
+msgstr ""
