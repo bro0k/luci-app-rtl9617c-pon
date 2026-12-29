@@ -22,7 +22,7 @@ var callStatus = rpc.declare({
 
 /* Governor labels are derived from data, never hard-coded here.
  * recommendedKhz comes from the per-board UCI defaults (94-rtl9617c-cpu),
- * maxKhz is the hardware OPP ceiling reported by cpufreq. The UI therefore
+ * maxKhz is the performance policy ceiling. The UI therefore
  * needs no knowledge of board names or silicon variants. */
 function govLabel(gov, recommendedKhz, maxKhz) {
 	switch (gov) {
@@ -31,7 +31,7 @@ function govLabel(gov, recommendedKhz, maxKhz) {
 	case 'schedutil':
 		return _('Dynamic (schedutil, scales with load up to configured max frequency)');
 	case 'performance':
-		return _('Performance (performance, locked at hardware max %s)').format(frequency(maxKhz));
+		return _('Performance (performance, locked at %s)').format(frequency(maxKhz));
 	case 'ondemand':
 		return _('On-Demand (ondemand, scales dynamically with load)');
 	case 'conservative':
@@ -183,6 +183,10 @@ return view.extend({
 		/* Hardware ceiling comes from cpufreq; no board-specific number. */
 		var maxOppKhz = Number(cpu.hw_max_khz) ||
 			(availKhz.length ? Number(availKhz[availKhz.length - 1]) : 0);
+		/* Match the performance policy in /etc/init.d/rtl9617c-cpu. */
+		var performanceKhz = availKhz.reduce(function(best, step) {
+			return Number(step) <= 1200000 ? Math.max(best, Number(step)) : best;
+		}, 0);
 		var minOpp = availKhz.length ? String(availKhz[0]) : String(maxOppKhz);
 
 		/* Stable per-board recommendation is exposed by the system RPC, so
@@ -319,7 +323,7 @@ return view.extend({
 			if (isDyn)
 				setBadge(govBadge, _('Dynamic Scaling'), 'good');
 			else if (gov === 'performance')
-				setBadge(govBadge, _('Max Frequency'), 'good');
+				setBadge(govBadge, frequency(nc.max_khz || performanceKhz), 'good');
 			else if (gov === 'powersave')
 				setBadge(govBadge, _('Power Saving'), 'warn');
 			else if (gov === 'userspace')
@@ -457,7 +461,7 @@ return view.extend({
 		var preferredOrder = ['userspace', 'schedutil', 'ondemand', 'conservative', 'powersave', 'performance'];
 		preferredOrder.forEach(function(g) {
 			if (availGovs.indexOf(g) >= 0)
-				o.value(g, govLabel(g, recommendedKhz, maxOppKhz));
+				o.value(g, govLabel(g, recommendedKhz, performanceKhz));
 		});
 		availGovs.forEach(function(g) {
 			if (preferredOrder.indexOf(g) < 0)
@@ -507,7 +511,7 @@ return view.extend({
 			var save = this.handleSave.bind(this);
 			this.handleSave = function(ev) {
 				var gov = s.formvalue('cpu', 'governor');
-				var limit = gov === 'performance' ? maxOppKhz :
+				var limit = gov === 'performance' ? performanceKhz :
 					DYNAMIC_GOVS.indexOf(gov) >= 0 ? Number(s.formvalue('cpu', 'max_freq')) || maxOppKhz : 0;
 				if (limit > recommendedKhz) {
 					var warning = gov === 'performance'
@@ -582,7 +586,7 @@ return view.extend({
 			E('span', { class: 'rc-badge' }, [_('Guide')]),
 			[E('ul', { class: 'rc-note', style: 'margin:0;padding-left:18px;line-height:1.8' }, [
 				E('li', {}, [_('"Fixed Frequency (userspace)" locks all cores at the board-recommended %s for stable operation.').format(frequency(recommendedKhz))]),
-				E('li', {}, [_('"Dynamic (schedutil)" scales frequency by live load; "Performance (performance)" locks at this board\'s hardware maximum (%s).').format(frequency(maxOppKhz))]),
+				E('li', {}, [_('"Dynamic (schedutil)" scales frequency by live load; "Performance (performance)" uses the highest supported frequency up to 1200 MHz (%s).').format(frequency(performanceKhz))]),
 				E('li', {}, [cpuCores > 0
 					? _('All %d %s cores share a single clock domain; the live frequency bar and OPP strip below update every 2 seconds.').format(cpuCores, cpuArch)
 					: _('All %s cores share a single clock domain; the live frequency bar and OPP strip below update every 2 seconds.').format(cpuArch)])

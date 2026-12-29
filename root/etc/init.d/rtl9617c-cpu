@@ -36,7 +36,7 @@ trial() {
 
 apply() {
 	local governor frequency min_freq max_freq available avail_gov
-	local hw_min hw_max current
+	local hw_min hw_max current step
 
 	[ -d "$POLICY" ] || return 0
 
@@ -115,6 +115,20 @@ apply() {
 			return 1
 		}
 		return 0
+	fi
+
+	# Performance has no range controls. Ignore stale dynamic limits and
+	# clamp before switching governors, including when restoring at boot.
+	if [ "$governor" = performance ]; then
+		min_freq="$hw_min"
+		max_freq=0
+		for step in $available; do
+			is_uint "$step" || continue
+			if [ "$step" -le 1200000 ] && [ "$step" -gt "$max_freq" ]; then
+				max_freq="$step"
+			fi
+		done
+		[ "$max_freq" -gt 0 ] || return 1
 	fi
 
 	if [ -n "$min_freq" ] && ! freq_in_list "$min_freq" "$available"; then
